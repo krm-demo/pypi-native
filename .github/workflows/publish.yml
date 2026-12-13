@@ -152,7 +152,7 @@ jobs:
           py=$([ "$RUNNER_OS" = Windows ] && echo venv/Scripts/python.exe || echo venv/bin/python)
           echo "PY=$py" >> "$GITHUB_ENV"
           "$py" -m pip install --quiet --disable-pip-version-check --no-index --find-links wheels "th-tool==$VERSION"
-          "$py" -m pip show th-tool | head -3
+          "$py" -m pip show th-tool | sed -n 1,3p   # sed reads it all: no broken pipe
       - name: The binary in the environment, found by th_tool
         run: |
           set -euo pipefail
