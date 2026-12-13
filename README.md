@@ -43,6 +43,9 @@ Nobody uploads by hand and nothing is built here: [publish.yml](.github/workflow
    (every function, every example of the help) against that binary.
 4. **publish**, only after all five pass: trusted publishing (OIDC), no token anywhere; the environments `pypi` and
    `testpypi` take only `main`.
+5. **installed**: [install.yml](.github/workflows/install.yml) runs `pip install th-tool==<v>` from the index itself
+   on the five systems and checks the module, the command `th-tool` and `python -m th_tool` (the index may take a
+   few minutes: it retries). Also by hand, for any version and index.
 
 Started right after a release of th-tool-native by the GitHub App krm-demo-release-bot, and every 30 minutes as the
 safety net. By hand: Actions → publish → Run workflow, with a version and `testpypi` or `pypi`. Real PyPI from the

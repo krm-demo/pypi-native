@@ -1,0 +1,90 @@
+# `pip install th-tool` from the index itself, as users do, on the five systems the wheels are made for.
+# - called by publish.yml after each upload (the index may need a few minutes: the install retries);
+# - by hand: Actions → install → Run workflow, with a version and the index;
+# - a pull request that changes this file checks the latest version on TestPyPI.
+name: install
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      index:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "a version of th-tool on the index, like 21.51.2"
+        type: string
+        required: true
+      index:
+        description: "which index"
+        type: choice
+        options: [testpypi, pypi]
+        default: pypi
+  pull_request:
+    paths: [.github/workflows/install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    env:
+      VERSION: ${{ inputs.version }}
+      INDEX: ${{ inputs.index || 'testpypi' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: pip install th-tool from the index
+        run: |
+          set -euo pipefail
+          host=$([ "$INDEX" = testpypi ] && echo test.pypi.org || echo pypi.org)
+          if [ -z "$VERSION" ]; then  # a pull request: the latest version on the index
+            VERSION=$(curl -fsS "https://$host/pypi/th-tool/json" | python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+            echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          fi
+          python -m venv venv
+          py=$([ "$RUNNER_OS" = Windows ] && echo venv/Scripts/python.exe || echo venv/bin/python)
+          echo "PY=$py" >> "$GITHUB_ENV"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if "$py" -m pip install --quiet --disable-pip-version-check --no-cache-dir \
+                 --index-url "https://$host/simple/" "th-tool==$VERSION"; then
+              break
+            fi
+            [ "$attempt" = 10 ] && { echo "th-tool $VERSION is not installable from $host" >&2; exit 1; }
+            echo "not on $host yet, attempt $attempt: waiting 30 s"; sleep 30
+          done
+          "$py" -m pip show th-tool | sed -n 1,3p   # sed reads it all: no broken pipe
+      - name: th-tool works (the module, the command and python -m)
+        run: |
+          set -euo pipefail
+          "$PY" - <<'PY'
+          import os, sysconfig, th_tool as th
+          binary = th.find_binary()
+          print("find_binary:", binary)
+          same = os.path.normcase(os.path.dirname(binary)) == os.path.normcase(sysconfig.get_path("scripts"))
+          assert same, "not the binary of the wheel"
+          assert th.eval("1 + 2 * 3").text == "7"
+          first = th.run("--version").stdout.splitlines()[0]
+          print(first)
+          assert first.startswith(f"th-tool {os.environ['VERSION']} (native binary"), first
+          assert th.__version__ == os.environ["VERSION"], th.__version__
+          assert th.eval("x.n * 2", vars={"x": {"n": 21}}).text == "42"  # variables through a temp file
+          PY
+          scripts=$(dirname "$PY")
+          test "$("$scripts/th-tool" eval '2 * 21' | tr -d '\r')" = 42
+          test "$("$PY" -m th_tool eval '6 * 7' | tr -d '\r')" = 42
+          echo "- $RUNNER_OS $RUNNER_ARCH: th-tool $VERSION from $INDEX ✓" >> "$GITHUB_STEP_SUMMARY"
