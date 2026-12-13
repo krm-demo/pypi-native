@@ -47,6 +47,7 @@ Nobody uploads by hand and nothing is built here: [publish.yml](.github/workflow
 Started right after a release of th-tool-native by the GitHub App krm-demo-release-bot, and every 30 minutes as the
 safety net. By hand: Actions → publish → Run workflow, with a version and `testpypi` or `pypi`. Real PyPI from the
 schedule or the bot needs the repository variable `PUBLISH_PYPI=true`.
+A pull request runs check, wheels and test for the latest release of th-tool-native and publishes nothing.
 
 A release is five wheels of ~32 MB. The project limit of PyPI is 10 GB (about 60 versions); the sync status of
 th-tool-native warns at 8 GB, in time to ask PyPI for more.

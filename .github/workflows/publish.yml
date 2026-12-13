@@ -8,9 +8,11 @@
 #
 # Real PyPI from the schedule or the bot (krm-demo-release-bot starts it with index=pypi) only when the repository
 # variable PUBLISH_PYPI is "true", set after the first upload by hand was checked; until then those runs stop early.
+# A pull request runs the same jobs for the latest release of th-tool-native, without the job publish.
 name: publish
 
 on:
+  pull_request:
   schedule:
     - cron: "7,37 * * * *"
   workflow_dispatch:
@@ -29,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'publish' }}
   cancel-in-progress: false
 
 jobs:
@@ -43,12 +45,20 @@ jobs:
       WANTED: ${{ inputs.version }}
       INDEX: ${{ inputs.index || 'pypi' }}
       BY_HAND: ${{ github.event_name == 'workflow_dispatch' && !endsWith(github.actor, '[bot]') }}
+      DRY_RUN: ${{ github.event_name == 'pull_request' }}
       PUBLISH_PYPI: ${{ vars.PUBLISH_PYPI }}
     steps:
       - name: A version of th-tool-native that is not on the index yet?
         id: check
         run: |
           set -euo pipefail
+          if [ "$DRY_RUN" = true ]; then
+            VERSION=$(gh release view --repo krm-demo/th-tool-native --json tagName --jq .tagName)
+            echo "- pull request: th-tool $VERSION is built and tested, not published" >> "$GITHUB_STEP_SUMMARY"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "index=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$INDEX" = pypi ] && [ "$BY_HAND" != true ] && [ "$PUBLISH_PYPI" != true ]; then
             echo "- PyPI from the schedule or the bot is off (repository variable PUBLISH_PYPI): nothing to do" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -169,6 +179,7 @@ jobs:
 
   publish:
     needs: [check, test]
+    if: needs.check.outputs.index == 'pypi' || needs.check.outputs.index == 'testpypi'
     runs-on: ubuntu-latest
     environment:
       name: ${{ needs.check.outputs.index }}
