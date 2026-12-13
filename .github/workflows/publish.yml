@@ -2,7 +2,8 @@
 # package of krm-demo/core-utils (th-tool-python/ of the same tag). Builds nothing: it repackages.
 # - started by krm-demo-release-bot right after a release of th-tool-native, and every 30 minutes as the safety net;
 # - by hand: Actions → publish → Run workflow, with a version and the index (testpypi or pypi).
-# The wheels are published only after `pip install` and the tests of th-tool-python pass on the five systems.
+# The wheels are published only after `pip install` and the tests of th-tool-python pass on the five systems;
+# afterwards install.yml installs th-tool from the index itself on the same five systems.
 # Trusted publishing (OIDC): no token anywhere. The publishers are set up on pypi.org and test.pypi.org for this
 # repository, this file and the environments `pypi` / `testpypi`.
 #
@@ -207,3 +208,11 @@ jobs:
             echo
             echo "\`pip install$extra th-tool==$VERSION\` · https://$host/project/th-tool/$VERSION/"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # pip install from the index itself on the five systems (the test job above used the wheels of this run)
+  installed:
+    needs: [check, publish]
+    uses: ./.github/workflows/install.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      index: ${{ needs.check.outputs.index }}
