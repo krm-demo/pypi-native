@@ -1,0 +1,16 @@
+{
+  "repository": "krm-demo/pypi-native",
+  "version": "21.64.1",
+  "runner": "macos-latest",
+  "arch": "arm64",
+  "macos": "macOS 14.4.1",
+  "archive": "th-tool-21.64.1-macos-arm64.tar.gz",
+  "archive_sha256": "98077c152ba67b4cc679d799f6e7f9760f599ec357acbd1cacbf38e5e2b12e90",
+  "built": {
+    "th_tool-21.64.1-py3-none-macosx_11_0_arm64.whl": "9ac9758ee9a65c0353a935374f02fb550c6bd808b3e4451ec203e3b72e07ead9"
+  },
+  "result": "pass",
+  "time": "2026-12-30T02:03:24Z",
+  "scripts": "9859cc2af4061f8241da822ab5ab648d5e8bfa32",
+  "by": "scripts/local-test.sh"
+}
