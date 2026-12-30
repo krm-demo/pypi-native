@@ -38,12 +38,18 @@ Nobody uploads by hand and nothing is built here: [publish.yml](.github/workflow
    version given) that is not on the index yet and whose core-utils tag has `th-tool-python/` (21.51.2 and newer).
 2. **wheels**: [scripts/build-wheels.py](scripts/build-wheels.py) puts the Python package of that core-utils tag and
    the binary of each archive (checked against the checksums of the release) into five wheels; `twine check`.
-3. **test**, on the five systems: `pip install th-tool==<v>` from those wheels in a fresh environment, `th_tool`
-   must find the binary of the wheel and the version must match, then every test of th-tool-python at that tag
-   (every function, every example of the help) against that binary.
-4. **publish**, only after all five pass: trusted publishing (OIDC), no token anywhere; the environments `pypi` and
+3. **test**, on the five systems ([test.yml](.github/workflows/test.yml), [scripts/test-wheel.sh](scripts/test-wheel.sh)):
+   `pip install th-tool==<v>` from those wheels in a fresh environment, `th_tool` must find the binary of the wheel
+   and the version must match, then every test of th-tool-python at that tag (every function, every example of the
+   help) against that binary.
+4. **missing**, **retest**, **tested** ([scripts/test-gate.py](scripts/test-gate.py)): a system whose test job got no
+   GitHub runner (it happens to `macos-latest`; only GitHub's annotation "The job was not acquired by Runner ..."
+   counts) gets a second try. If that gets no runner either, a passed run on the owner's Mac counts, see below.
+   Without one, the system is published as **not tested**, and the summary of the run names it. A test that ran and
+   failed always blocks.
+5. **publish**, only after the gate passed: trusted publishing (OIDC), no token anywhere; the environments `pypi` and
    `testpypi` take only `main`.
-5. **installed**: [install.yml](.github/workflows/install.yml) runs `pip install th-tool==<v>` from the index itself
+6. **installed**: [install.yml](.github/workflows/install.yml) runs `pip install th-tool==<v>` from the index itself
    on the five systems and checks the module, the command `th-tool` and `python -m th_tool` (the index may take a
    few minutes: it retries). Also by hand, for any version and index.
 
@@ -51,6 +57,14 @@ Started right after a release of th-tool-native by the GitHub App krm-demo-relea
 safety net. By hand: Actions → publish → Run workflow, with a version and `testpypi` or `pypi`. Real PyPI from the
 schedule or the bot needs the repository variable `PUBLISH_PYPI=true`.
 A pull request runs check, wheels and test for the latest release of th-tool-native and publishes nothing.
+
+**A test run on the owner's Mac** (core-utils#282), when GitHub has no Mac runner: `scripts/local-test.sh <version>
+--record`, run by the owner's session (no self-hosted runner: a pull request from a fork could run code on the Mac).
+It takes the same inputs and runs the same scripts as the workflow, and writes `local-tests/<version>/<runner>.json`
+on the branch `local-tests`: the version, the architecture, the archive of th-tool-native and its SHA-256, the
+SHA-256 of the wheel it tested, the result. The gate takes it only for the same version, architecture and binary
+(checked against the checksums of the th-tool-native release). It counts for the tests only: the wheels on PyPI are
+always the ones built by the workflow.
 
 A release is five wheels of ~32 MB. The project limit of PyPI is 10 GB (about 60 versions); the sync status of
 th-tool-native warns at 8 GB, in time to ask PyPI for more.
