@@ -4,6 +4,9 @@
 # - by hand: Actions → publish → Run workflow, with a version and the index (testpypi or pypi).
 # The wheels are published only after `pip install` and the tests of th-tool-python pass on the five systems;
 # afterwards install.yml installs th-tool from the index itself on the same five systems.
+# A system whose test gets no GitHub runner (it happens to macos-latest) gets a second try; then a run on the owner's
+# Mac counts (scripts/local-test.sh, a record on the branch local-tests), else it is published as "not tested" and
+# the summary says so. A test that ran and failed always blocks (scripts/test-gate.py, core-utils#282).
 # Trusted publishing (OIDC): no token anywhere. The publishers are set up on pypi.org and test.pypi.org for this
 # repository, this file and the environments `pypi` / `testpypi`.
 #
@@ -41,6 +44,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       index: ${{ steps.check.outputs.index }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     env:
       GH_TOKEN: ${{ github.token }}
       WANTED: ${{ inputs.version }}
@@ -49,6 +53,10 @@ jobs:
       DRY_RUN: ${{ github.event_name == 'pull_request' }}
       PUBLISH_PYPI: ${{ vars.PUBLISH_PYPI }}
     steps:
+      - name: The systems of the tests
+        id: matrix
+        run: |
+          echo 'matrix={"include":[{"runner":"ubuntu-latest","target":"linux-x64"},{"runner":"ubuntu-24.04-arm","target":"linux-arm64"},{"runner":"macos-latest","target":"macos-arm64"},{"runner":"macos-15-intel","target":"macos-x64"},{"runner":"windows-latest","target":"windows-x64"}]}' >> "$GITHUB_OUTPUT"
       - name: A version of th-tool-native that is not on the index yet?
         id: check
         run: |
@@ -124,63 +132,74 @@ jobs:
   test:
     needs: [check, wheels]
     name: test ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+    uses: ./.github/workflows/test.yml
+    with:
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.check.outputs.version }}
+
+  # the systems whose test job got no GitHub runner get a second try
+  missing:
+    needs: [check, wheels, test]
+    if: ${{ always() && needs.check.outputs.version && needs.wheels.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.missing.outputs.matrix }}
     env:
+      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.check.outputs.version }}
-    defaults:
-      run:
-        shell: bash
+      MATRIX: ${{ needs.check.outputs.matrix }}
     steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: missing
+        run: python3 scripts/test-gate.py missing
+
+  retest:
+    needs: [check, missing]
+    if: ${{ always() && needs.missing.outputs.matrix }}
+    name: retest ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.missing.outputs.matrix) }}
+    uses: ./.github/workflows/test.yml
+    with:
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.check.outputs.version }}
+
+  # system by system: tested on GitHub, on the owner's Mac, not tested (published, said in the summary), or failed
+  tested:
+    needs: [check, wheels, test, missing, retest]
+    if: ${{ always() && needs.check.outputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.gate.outputs.tested }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+      MATRIX: ${{ needs.check.outputs.matrix }}
+      BUILD_RESULT: ${{ needs.wheels.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: wheels
-          path: wheels
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tests
-          path: th-tool-python
-      - name: pip install th-tool, as users do (pip picks the wheel of this system)
-        run: |
-          set -euo pipefail
-          python -m venv venv
-          py=$([ "$RUNNER_OS" = Windows ] && echo venv/Scripts/python.exe || echo venv/bin/python)
-          echo "PY=$py" >> "$GITHUB_ENV"
-          "$py" -m pip install --quiet --disable-pip-version-check --no-index --find-links wheels "th-tool==$VERSION"
-          "$py" -m pip show th-tool | sed -n 1,3p   # sed reads it all: no broken pipe
-      - name: The binary in the environment, found by th_tool
-        run: |
-          set -euo pipefail
-          "$PY" - <<'PY'
-          import os, sysconfig, th_tool as th
-          binary = th.find_binary()
-          print("find_binary:", binary)
-          same = os.path.normcase(os.path.dirname(binary)) == os.path.normcase(sysconfig.get_path("scripts"))
-          assert same, "not the binary of the wheel"
-          assert th.eval("1 + 2 * 3").text == "7"
-          first = th.run("--version").stdout.splitlines()[0]
-          print(first)
-          assert first.startswith(f"th-tool {os.environ['VERSION']} (native binary"), first
-          assert th.__version__ == os.environ["VERSION"], th.__version__
-          PY
-          "$PY" -m th_tool eval '2 * 21'
-      - name: The tests of th-tool-python against the binary of the wheel
-        run: |
-          set -euo pipefail
-          "$PY" -m pip install --quiet --disable-pip-version-check -r th-tool-python/requirements-test.txt
-          export TH_TOOL_BIN=$("$PY" -c 'import th_tool; print(th_tool.find_binary())') TH_TOOL_VERSION=$VERSION
-          cd th-tool-python
-          "../$PY" -m pytest -q -p no:cacheprovider tests
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: gate
+        run: python3 scripts/test-gate.py gate
 
   publish:
-    needs: [check, test]
-    if: needs.check.outputs.index == 'pypi' || needs.check.outputs.index == 'testpypi'
+    needs: [check, tested]
+    if: ${{ always() && needs.tested.result == 'success' && (needs.check.outputs.index == 'pypi' || needs.check.outputs.index == 'testpypi') }}
     runs-on: ubuntu-latest
     environment:
       name: ${{ needs.check.outputs.index }}
@@ -190,6 +209,7 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       INDEX: ${{ needs.check.outputs.index }}
+      TESTED: ${{ needs.tested.outputs.tested }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -207,6 +227,8 @@ jobs:
             echo "### th-tool $VERSION on $host"
             echo
             echo "\`pip install$extra th-tool==$VERSION\` · https://$host/project/th-tool/$VERSION/"
+            echo
+            echo "Tested before publishing: $TESTED"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # pip install from the index itself on the five systems (the test job above used the wheels of this run)
